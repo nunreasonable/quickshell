@@ -1,5 +1,7 @@
 #include "util.hpp"
 
+#include <dxgi.h>
+
 #include <atomic>
 #include <cmath>
 
@@ -305,6 +307,32 @@ void optOutOfProcessPowerThrottling() {
 	state.ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED;
 	state.StateMask = 0;
 	SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &state, sizeof(state));
+}
+
+bool primaryAdapterIsSoftware() {
+	static const bool software = []() {
+		IDXGIFactory1* factory = nullptr;
+		if (FAILED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), reinterpret_cast<void**>(&factory)))) {
+			return false;
+		}
+
+		auto result = false;
+		IDXGIAdapter1* adapter = nullptr;
+
+		if (SUCCEEDED(factory->EnumAdapters1(0, &adapter))) {
+			DXGI_ADAPTER_DESC1 desc {};
+			if (SUCCEEDED(adapter->GetDesc1(&desc))) {
+				result = (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0
+				      || desc.VendorId == 0x1414;
+			}
+			adapter->Release();
+		}
+
+		factory->Release();
+		return result;
+	}();
+
+	return software;
 }
 
 } // namespace qs::windows

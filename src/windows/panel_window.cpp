@@ -82,32 +82,6 @@ bool systemAnimationsEnabled() {
 	return enabled != FALSE;
 }
 
-bool primaryAdapterIsSoftware() {
-	static const bool software = []() {
-		IDXGIFactory1* factory = nullptr;
-		if (FAILED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), reinterpret_cast<void**>(&factory)))) {
-			return false;
-		}
-
-		auto result = false;
-		IDXGIAdapter1* adapter = nullptr;
-
-		if (SUCCEEDED(factory->EnumAdapters1(0, &adapter))) {
-			DXGI_ADAPTER_DESC1 desc {};
-			if (SUCCEEDED(adapter->GetDesc1(&desc))) {
-				result = (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0
-				      || desc.VendorId == MICROSOFT_VENDOR_ID;
-			}
-			adapter->Release();
-		}
-
-		factory->Release();
-		return result;
-	}();
-
-	return software;
-}
-
 std::optional<bool> windowRendersInSoftware(QQuickWindow* window) {
 	auto* renderer = window->rendererInterface();
 	if (renderer != nullptr && !QSGRendererInterface::isApiRhiBased(renderer->graphicsApi())) {

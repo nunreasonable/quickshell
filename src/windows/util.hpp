@@ -24,6 +24,7 @@ void setFocusedScreen(QScreen* screen);
 void prioritizeInputThread(int priority);
 void optOutOfProcessPowerThrottling();
 [[nodiscard]] MonitorRects monitorRects(HMONITOR monitor);
+[[nodiscard]] bool primaryAdapterIsSoftware();
 
 class ScreenMapper {
 public:

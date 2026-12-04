@@ -918,6 +918,11 @@ BlurManager::~BlurManager() {
 void BlurManager::detectBackend() {
 	auto build = windowsBuild();
 
+	if (primaryAdapterIsSoftware() && qEnvironmentVariableIntValue("QS_WINDOWS_BLUR_SOFTWARE") == 0) {
+		this->markUnsupported("the display adapter renders in software, so Windows can't blur behind panels");
+		return;
+	}
+
 	if (build == 0 || build >= WINDOWS_11_BUILD) {
 		this->mBackend = Backend::HostBackdrop;
 		qCInfo(logBlur).nospace() << "Blur behind panels uses the host backdrop brush (Windows build "
