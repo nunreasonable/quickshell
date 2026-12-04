@@ -66,7 +66,14 @@ bool ScreenRecorder::start(
 		return false;
 	};
 
-	auto region = QRect(x, y, width & ~1, height & ~1);
+	auto alignedWidth = width & ~15;
+	auto alignedHeight = height & ~15;
+	auto region = QRect(
+	    x + (width - alignedWidth) / 2,
+	    y + (height - alignedHeight) / 2,
+	    alignedWidth,
+	    alignedHeight
+	);
 	if (region.width() < MIN_SIZE || region.height() < MIN_SIZE) {
 		return fail("the region is too small");
 	}
