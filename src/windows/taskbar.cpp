@@ -121,6 +121,7 @@ bool primaryBarEdge(HWND hwnd, TaskbarEdge& edge, int& thickness) {
 	data.cbSize = sizeof(data);
 	data.hWnd = hwnd;
 	if (SHAppBarMessage(ABM_GETTASKBARPOS, &data) == 0) return false;
+	if (data.rc.right <= data.rc.left || data.rc.bottom <= data.rc.top) return false;
 
 	switch (data.uEdge) {
 	case ABE_LEFT: edge = TaskbarEdge::Left; break;
@@ -337,7 +338,10 @@ void TaskbarManager::findBars() {
 	    reinterpret_cast<LPARAM>(this)
 	);
 
-	qCDebug(logTaskbar) << "Found" << this->bars.length() << "taskbar windows";
+	if (this->bars.length() != this->lastBarCount) {
+		this->lastBarCount = this->bars.length();
+		qCInfo(logTaskbar) << "Found" << this->bars.length() << "taskbar windows";
+	}
 
 	if (this->enabled) this->watchExplorer();
 }
@@ -539,7 +543,7 @@ void TaskbarManager::onCursorMoved(QPoint position) {
 void TaskbarManager::onCheck() {
 	if (!this->enabled) return;
 
-	auto stale = this->bars.isEmpty();
+	auto stale = !this->revealed || this->bars.isEmpty();
 	for (const auto& bar: this->bars) stale = stale || !IsWindow(bar.hwnd);
 	if (stale) this->findBars();
 

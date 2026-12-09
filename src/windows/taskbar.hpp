@@ -78,6 +78,7 @@ private:
 	DWORD watchedPid = 0;
 	qint64 burstStart = 0;
 	int burstHides = 0;
+	qsizetype lastBarCount = -1;
 };
 
 class Taskbar: public QObject {
