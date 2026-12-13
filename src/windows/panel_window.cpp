@@ -1,6 +1,7 @@
 #include "panel_window.hpp"
 #include <algorithm>
 #include <cmath>
+#include <cwchar>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -215,6 +216,53 @@ HRGN toHrgn(const QRegion& region) {
 
 	return hrgn;
 }
+
+HMONITOR fullscreenMonitorOf(HWND hwnd) {
+	if (hwnd == nullptr || !IsWindowVisible(hwnd) || IsIconic(hwnd) || IsZoomed(hwnd)) return nullptr;
+	if (isOwnProcessWindow(hwnd)) return nullptr;
+
+	BOOL cloaked = FALSE;
+	DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof(cloaked));
+	if (cloaked) return nullptr;
+
+	wchar_t cls[32] {};
+	GetClassNameW(hwnd, cls, 32);
+	if (wcscmp(cls, L"Progman") == 0 || wcscmp(cls, L"WorkerW") == 0
+	    || wcscmp(cls, L"Shell_TrayWnd") == 0 || wcscmp(cls, L"Shell_SecondaryTrayWnd") == 0)
+	{
+		return nullptr;
+	}
+
+	RECT rect {};
+	if (!GetWindowRect(hwnd, &rect)) return nullptr;
+
+	auto* monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+	MONITORINFO info {};
+	info.cbSize = sizeof(info);
+	if (!GetMonitorInfoW(monitor, &info)) return nullptr;
+
+	const auto& screen = info.rcMonitor;
+	auto covers = rect.left <= screen.left && rect.top <= screen.top && rect.right >= screen.right
+	           && rect.bottom >= screen.bottom;
+	return covers ? monitor : nullptr;
+}
+
+HMONITOR findFullscreenMonitor() {
+	auto* monitor = fullscreenMonitorOf(GetForegroundWindow());
+	if (monitor != nullptr) return monitor;
+
+	EnumWindows(
+	    [](HWND hwnd, LPARAM param) -> BOOL {
+		    auto* found = fullscreenMonitorOf(hwnd);
+		    if (found == nullptr) return TRUE;
+		    *reinterpret_cast<HMONITOR*>(param) = found; // NOLINT(performance-no-int-to-ptr)
+		    return FALSE;
+	    },
+	    reinterpret_cast<LPARAM>(&monitor)
+	);
+
+	return monitor;
+}
 } // namespace
 
 class WinPanelStack {
@@ -312,11 +360,14 @@ public:
 		}
 	}
 
-	[[nodiscard]] bool fullscreenAppActive() const { return this->mFullscreenApp; }
+	[[nodiscard]] bool fullscreenAppOn(HWND hwnd) const {
+		return this->mFullscreenMonitor != nullptr
+		    && MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) == this->mFullscreenMonitor;
+	}
 
-	void setFullscreenAppActive(bool active) {
-		if (active == this->mFullscreenApp) return;
-		this->mFullscreenApp = active;
+	void setFullscreenMonitor(HMONITOR monitor) {
+		if (monitor == this->mFullscreenMonitor) return;
+		this->mFullscreenMonitor = monitor;
 
 		for (auto* panel: this->mPanels) {
 			if (panel->bLayer == PanelLayer::Top) panel->updateLayer();
@@ -325,7 +376,7 @@ public:
 
 private:
 	QList<WinPanelWindow*> mPanels;
-	bool mFullscreenApp = false;
+	HMONITOR mFullscreenMonitor = nullptr;
 };
 
 bool WinProxiedWindow::event(QEvent* event) {
@@ -943,7 +994,7 @@ void WinPanelWindow::updateLayer() {
 	case PanelLayer::Background:
 	case PanelLayer::Bottom: insertAfter = HWND_BOTTOM; break;
 	case PanelLayer::Top:
-		insertAfter = WinPanelStack::instance()->fullscreenAppActive() ? HWND_BOTTOM : HWND_TOPMOST;
+		insertAfter = WinPanelStack::instance()->fullscreenAppOn(hwnd) ? HWND_BOTTOM : HWND_TOPMOST;
 		break;
 	case PanelLayer::Overlay: insertAfter = HWND_TOPMOST; break;
 	}
@@ -1410,9 +1461,12 @@ bool WinPanelWindow::handleNativeMessage(MSG* msg, qintptr* result) {
 			this->scheduleUpdateDimensions();
 			break;
 		case ABN_FULLSCREENAPP: {
-			auto active = msg->lParam != 0;
-			if (active && isOwnProcessWindow(GetForegroundWindow())) active = false;
-			WinPanelStack::instance()->setFullscreenAppActive(active);
+			auto* monitor = findFullscreenMonitor();
+			auto* foreground = GetForegroundWindow();
+			if (monitor == nullptr && msg->lParam != 0 && foreground != nullptr && !isOwnProcessWindow(foreground)) {
+				monitor = MonitorFromWindow(foreground, MONITOR_DEFAULTTONEAREST);
+			}
+			WinPanelStack::instance()->setFullscreenMonitor(monitor);
 			break;
 		}
 		default: break;
