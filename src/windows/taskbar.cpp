@@ -204,18 +204,33 @@ TaskbarManager::~TaskbarManager() { this->disable(false); }
 void TaskbarManager::setHoverOnly(bool hoverOnly) {
 	if (hoverOnly == this->mHoverOnly) return;
 	this->mHoverOnly = hoverOnly;
-
-	if (hoverOnly) {
-		this->enable();
-	} else {
-		this->disable(true);
-	}
-
+	this->applyMode();
 	emit this->hoverOnlyChanged();
 }
 
+void TaskbarManager::setHidden(bool hidden) {
+	if (hidden == this->mHidden) return;
+	this->mHidden = hidden;
+	this->applyMode();
+	emit this->hiddenChanged();
+}
+
+void TaskbarManager::applyMode() {
+	if (!this->active()) {
+		this->disable(true);
+		return;
+	}
+
+	if (!this->enabled) {
+		this->enable();
+		return;
+	}
+
+	if (this->mHidden && this->revealed) this->conceal();
+}
+
 void TaskbarManager::turnOffAutoHide() {
-	if (this->mHoverOnly) return;
+	if (this->active()) return;
 
 	gTurnedOnAutoHide.store(false);
 	setAutoHideOwned(false);
@@ -233,7 +248,7 @@ void TaskbarManager::restoreForCrash() {
 }
 
 void TaskbarManager::releaseStaleAutoHide() {
-	if (this->mHoverOnly || gTurnedOnAutoHide.load() || !autoHideOwned()) return;
+	if (this->active() || gTurnedOnAutoHide.load() || !autoHideOwned()) return;
 
 	if ((appBarState() & ABS_AUTOHIDE) != 0) {
 		setAutoHide(false);
@@ -347,6 +362,8 @@ void TaskbarManager::findBars() {
 }
 
 bool TaskbarManager::atTrigger(QPoint position) const {
+	if (this->mHidden) return false;
+
 	for (const auto& bar: this->bars) {
 		if (!bar.monitor.contains(position)) continue;
 
@@ -583,10 +600,18 @@ Taskbar::Taskbar(QObject* parent): QObject(parent) {
 	    this,
 	    &Taskbar::hoverOnlyChanged
 	);
+	QObject::connect(
+	    TaskbarManager::instance(),
+	    &TaskbarManager::hiddenChanged,
+	    this,
+	    &Taskbar::hiddenChanged
+	);
 }
 
 bool Taskbar::hoverOnly() const { return TaskbarManager::instance()->hoverOnly(); }
 void Taskbar::setHoverOnly(bool hoverOnly) { TaskbarManager::instance()->setHoverOnly(hoverOnly); }
+bool Taskbar::hidden() const { return TaskbarManager::instance()->hidden(); }
+void Taskbar::setHidden(bool hidden) { TaskbarManager::instance()->setHidden(hidden); }
 void Taskbar::turnOffAutoHide() { TaskbarManager::instance()->turnOffAutoHide(); }
 
 } // namespace qs::windows

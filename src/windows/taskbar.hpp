@@ -25,12 +25,15 @@ public:
 
 	[[nodiscard]] bool hoverOnly() const { return this->mHoverOnly; }
 	void setHoverOnly(bool hoverOnly);
+	[[nodiscard]] bool hidden() const { return this->mHidden; }
+	void setHidden(bool hidden);
 	void turnOffAutoHide();
 
 	static void restoreForCrash();
 
 signals:
 	void hoverOnlyChanged();
+	void hiddenChanged();
 
 private:
 	explicit TaskbarManager(QObject* parent);
@@ -42,6 +45,8 @@ private:
 		int thickness = 0;
 	};
 
+	[[nodiscard]] bool active() const { return this->mHoverOnly || this->mHidden; }
+	void applyMode();
 	void enable();
 	void disable(bool restoreAutoHide);
 	void releaseStaleAutoHide();
@@ -68,6 +73,7 @@ private:
 	);
 
 	bool mHoverOnly = false;
+	bool mHidden = false;
 	bool enabled = false;
 	bool revealed = false;
 	qint64 leftAt = 0;
@@ -87,6 +93,7 @@ class Taskbar: public QObject {
 	QML_SINGLETON;
 	// clang-format off
 	Q_PROPERTY(bool hoverOnly READ hoverOnly WRITE setHoverOnly NOTIFY hoverOnlyChanged);
+	Q_PROPERTY(bool hidden READ hidden WRITE setHidden NOTIFY hiddenChanged);
 	// clang-format on
 
 public:
@@ -94,10 +101,13 @@ public:
 
 	[[nodiscard]] bool hoverOnly() const;
 	void setHoverOnly(bool hoverOnly);
+	[[nodiscard]] bool hidden() const;
+	void setHidden(bool hidden);
 	Q_INVOKABLE void turnOffAutoHide();
 
 signals:
 	void hoverOnlyChanged();
+	void hiddenChanged();
 };
 
 } // namespace qs::windows
