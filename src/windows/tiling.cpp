@@ -48,6 +48,8 @@ constexpr int HUNG_RETRY_MS = 500;
 constexpr qint32 MAX_CORRECTIONS = 2;
 constexpr qint64 CORRECTION_RESET_MS = 1500;
 constexpr int EDGE_TOLERANCE = 2;
+constexpr int ANIMATION_MS = 200;
+constexpr int ANIMATION_FRAME_MS = 8;
 
 TilingManager* gManager = nullptr; // NOLINT
 
@@ -251,6 +253,10 @@ TilingManager::TilingManager() {
 	this->deadlineTimer.setInterval(DEADLINE_MS);
 	QObject::connect(&this->deadlineTimer, &QTimer::timeout, this, &TilingManager::onDeadline);
 
+	this->animTimer.setTimerType(Qt::PreciseTimer);
+	this->animTimer.setInterval(ANIMATION_FRAME_MS);
+	QObject::connect(&this->animTimer, &QTimer::timeout, this, &TilingManager::animateStep);
+
 	if (auto* app = QCoreApplication::instance()) {
 		QObject::connect(app, &QCoreApplication::aboutToQuit, this, &TilingManager::unparkAll);
 	}
@@ -436,6 +442,12 @@ void TilingManager::setScrollingCenter(const QString& center) {
 	this->mScrollingCenter = value;
 	this->markAll();
 	emit this->scrollingCenterChanged();
+}
+
+void TilingManager::setScrollingAnimate(bool animate) {
+	if (animate == this->mScrollingAnimate) return;
+	this->mScrollingAnimate = animate;
+	emit this->scrollingAnimateChanged();
 }
 
 tiling::Kind TilingManager::layoutKind() const {
@@ -1020,9 +1032,20 @@ void TilingManager::apply(Layout* layout) {
 		auto parked = scroll != nullptr && scroll->isParked(id);
 		auto restore = QRect();
 		if (parked) restore = clampInto(scroll->visibleBox(id).adjusted(in, in, -in, -in), rects.work);
-		this->markOffscreen(m, parked, restore);
 
-		this->place(m, this->tileRect(layout, window));
+		auto from = m.animating ? m.animNow : m.offscreen ? m.shown : currentFrame(window->hwnd());
+		auto strip = scroll != nullptr ? scroll->visibleBox(id).adjusted(in, in, -in, -in) : QRect();
+		auto tile = this->tileRect(layout, window);
+		m.shown = strip;
+
+		this->markOffscreen(m, parked, restore);
+		if (this->startAnimation(m, layout, from, strip)) {
+			m.target = tile;
+			continue;
+		}
+
+		m.animating = false;
+		this->place(m, tile);
 	}
 }
 
@@ -1087,6 +1110,62 @@ void TilingManager::place(Managed& m, const QRect& tile) {
 	m.corrections++;
 	m.lastCorrection = now;
 	this->send(m, frame);
+}
+
+bool TilingManager::startAnimation(Managed& m, const Layout* layout, const QRect& from, const QRect& to) {
+	if (!this->mScrollingAnimate || from.isNull() || to.isNull()) return false;
+	if (from.topLeft() == to.topLeft()) return false;
+	if (IsHungAppWindow(m.window->hwnd())) return false;
+
+	auto path = from.united(QRect(to.topLeft(), from.size())).united(to);
+	auto own = physicalMonitor(layout->screen);
+	if (!own.intersects(path)) return false;
+
+	for (auto* screen: QGuiApplication::screens()) {
+		if (screen != layout->screen && physicalMonitor(screen).intersects(path)) return false;
+	}
+
+	m.animFrom = m.animating ? m.animNow : from;
+	m.animTo = to;
+	m.animNow = m.animFrom;
+	m.animStart = QDateTime::currentMSecsSinceEpoch();
+	m.animating = true;
+	m.verifying = false;
+	if (!this->animTimer.isActive()) this->animTimer.start();
+	this->animateStep();
+	return true;
+}
+
+void TilingManager::animateStep() {
+	auto now = QDateTime::currentMSecsSinceEpoch();
+	auto running = false;
+
+	for (auto& [window, m]: this->managed) {
+		if (!m.animating) continue;
+
+		if (m.layout == nullptr || window == this->dragging || this->stateOf(m) != State::Tiled) {
+			m.animating = false;
+			continue;
+		}
+
+		auto t = qBound(0.0, static_cast<double>(now - m.animStart) / ANIMATION_MS, 1.0);
+		if (t >= 1.0) {
+			m.animating = false;
+			auto tile = m.target;
+			m.target = QRect();
+			this->place(m, tile);
+			continue;
+		}
+
+		auto eased = 1.0 - std::pow(1.0 - t, 3);
+		auto x = m.animFrom.left() + static_cast<int>(std::lround((m.animTo.left() - m.animFrom.left()) * eased));
+		auto y = m.animFrom.top() + static_cast<int>(std::lround((m.animTo.top() - m.animFrom.top()) * eased));
+		m.animNow = QRect(QPoint(x, y), m.animTo.size());
+		setFrame(window->hwnd(), m.animNow);
+		running = true;
+	}
+
+	if (!running) this->animTimer.stop();
 }
 
 void TilingManager::send(Managed& m, const QRect& frame) {
@@ -1419,7 +1498,7 @@ void TilingManager::onRectChanged(TrackedWindow* window) {
 	if (iter == this->managed.end()) return;
 
 	const auto& m = iter->second;
-	if (m.layout == nullptr || m.target.isNull()) return;
+	if (m.layout == nullptr || m.target.isNull() || m.animating) return;
 
 	this->unverified.insert(window);
 	if (!this->verifyTimer.isActive()) this->verifyTimer.start();
@@ -1434,7 +1513,7 @@ void TilingManager::verify() {
 		if (iter == this->managed.end() || window == this->dragging) continue;
 
 		auto& m = iter->second;
-		if (m.layout == nullptr || m.target.isNull()) continue;
+		if (m.layout == nullptr || m.target.isNull() || m.animating) continue;
 		if (this->stateOf(m) != State::Tiled) continue;
 
 		this->place(m, m.target);
@@ -2249,6 +2328,7 @@ Tiling::Tiling(QObject* parent): QObject(parent) {
 	QObject::connect(manager, &TilingManager::scrollingColumnWidthChanged, this, &Tiling::scrollingColumnWidthChanged);
 	QObject::connect(manager, &TilingManager::scrollingPresetsChanged, this, &Tiling::scrollingPresetsChanged);
 	QObject::connect(manager, &TilingManager::scrollingCenterChanged, this, &Tiling::scrollingCenterChanged);
+	QObject::connect(manager, &TilingManager::scrollingAnimateChanged, this, &Tiling::scrollingAnimateChanged);
 	// clang-format on
 }
 
@@ -2307,5 +2387,8 @@ QString Tiling::scrollingCenter() const { return TilingManager::instance()->scro
 void Tiling::setScrollingCenter(const QString& center) {
 	TilingManager::instance()->setScrollingCenter(center);
 }
+
+bool Tiling::scrollingAnimate() const { return TilingManager::instance()->scrollingAnimate(); }
+void Tiling::setScrollingAnimate(bool animate) { TilingManager::instance()->setScrollingAnimate(animate); }
 
 } // namespace qs::windows

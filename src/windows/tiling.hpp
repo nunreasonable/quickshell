@@ -71,6 +71,8 @@ public:
 	void setScrollingPresets(const QList<double>& presets);
 	[[nodiscard]] QString scrollingCenter() const { return this->mScrollingCenter; }
 	void setScrollingCenter(const QString& center);
+	[[nodiscard]] bool scrollingAnimate() const { return this->mScrollingAnimate; }
+	void setScrollingAnimate(bool animate);
 
 	static void restoreForCrash();
 
@@ -131,6 +133,7 @@ signals:
 	void scrollingColumnWidthChanged();
 	void scrollingPresetsChanged();
 	void scrollingCenterChanged();
+	void scrollingAnimateChanged();
 	void windowTilingChanged(TrackedWindow* window);
 
 private:
@@ -181,6 +184,12 @@ private:
 		quint64 focusStamp = 0;
 		bool offscreen = false;
 		QRect restore;
+		QRect shown;
+		bool animating = false;
+		QRect animFrom;
+		QRect animTo;
+		QRect animNow;
+		qint64 animStart = 0;
 	};
 
 	bool start();
@@ -223,6 +232,8 @@ private:
 	bool focusIdleStrip();
 	void syncWheel() const;
 	void markOffscreen(Managed& m, bool offscreen, const QRect& restore);
+	bool startAnimation(Managed& m, const Layout* layout, const QRect& from, const QRect& to);
+	void animateStep();
 	void unpark(Managed& m);
 	void unparkAll();
 	static void rescueParked();
@@ -263,6 +274,7 @@ private:
 	double mScrollingColumnWidth = 0.5;
 	QList<double> mScrollingPresets;
 	QString mScrollingCenter = QStringLiteral("overflow");
+	bool mScrollingAnimate = true;
 	bool fitToggled = false;
 	QList<QRegularExpression> excludedPatterns;
 	QList<QRegularExpression> excludedTitles;
@@ -280,6 +292,7 @@ private:
 	QTimer syncTimer;
 	QTimer verifyTimer;
 	QTimer deadlineTimer;
+	QTimer animTimer;
 	QList<QMetaObject::Connection> connections;
 };
 
@@ -304,6 +317,7 @@ class Tiling: public QObject {
 	Q_PROPERTY(double scrollingColumnWidth READ scrollingColumnWidth WRITE setScrollingColumnWidth NOTIFY scrollingColumnWidthChanged);
 	Q_PROPERTY(QList<double> scrollingPresets READ scrollingPresets WRITE setScrollingPresets NOTIFY scrollingPresetsChanged);
 	Q_PROPERTY(QString scrollingCenter READ scrollingCenter WRITE setScrollingCenter NOTIFY scrollingCenterChanged);
+	Q_PROPERTY(bool scrollingAnimate READ scrollingAnimate WRITE setScrollingAnimate NOTIFY scrollingAnimateChanged);
 	// clang-format on
 
 public:
@@ -343,6 +357,8 @@ public:
 	void setScrollingPresets(const QList<double>& presets);
 	[[nodiscard]] QString scrollingCenter() const;
 	void setScrollingCenter(const QString& center);
+	[[nodiscard]] bool scrollingAnimate() const;
+	void setScrollingAnimate(bool animate);
 
 signals:
 	void enabledChanged();
@@ -361,6 +377,7 @@ signals:
 	void scrollingColumnWidthChanged();
 	void scrollingPresetsChanged();
 	void scrollingCenterChanged();
+	void scrollingAnimateChanged();
 };
 
 } // namespace qs::windows
